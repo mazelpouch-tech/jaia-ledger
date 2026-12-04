@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { formatMAD, formatDateShort, getMonthKey } from "@/lib/format";
+import { formatMAD, formatDateShort } from "@/lib/format";
+import PeriodSelector from "@/components/PeriodSelector";
+import { defaultPeriod, periodToRange, periodLabel, periodFileSuffix, type Period } from "@/lib/period";
 import { useToast } from "@/components/Toast";
 
 interface Encaissement {
@@ -33,19 +35,7 @@ const CATEGORY_COLORS: Record<string, string> = {
 
 const PAYMENT_METHODS = ["Espèces", "Carte bancaire", "Virement", "Chèque"];
 
-function buildMonthOptions(): { label: string; value: string }[] {
-  const options: { label: string; value: string }[] = [];
-  const now = new Date();
-  for (let i = 0; i <= 12; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const value = getMonthKey(d);
-    const label = d.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
-    options.push({ label: label.charAt(0).toUpperCase() + label.slice(1), value });
-  }
-  return options;
-}
-
-function exportCSV(data: Encaissement[]) {
+function exportCSV(fileSuffix: string, data: Encaissement[]) {
   const headers = ["Date", "Référence", "Catégorie", "Description", "Client", "Chambre", "Montant", "Mode"];
   const rows = data.map((r) => [
     r.date,
@@ -62,15 +52,15 @@ function exportCSV(data: Encaissement[]) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `encaissements-${getMonthKey()}.csv`;
+  a.download = `encaissements-${fileSuffix}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
 
 export default function RapportEncaissement() {
   const { toast } = useToast();
-  const monthOptions = useMemo(() => buildMonthOptions(), []);
-  const [month, setMonth] = useState(getMonthKey());
+  const [period, setPeriod] = useState<Period>(() => defaultPeriod());
+  const range = useMemo(() => periodToRange(period), [period]);
   const [category, setCategory] = useState("");
   const [search, setSearch] = useState("");
   const [data, setData] = useState<Encaissement[]>([]);
@@ -82,7 +72,7 @@ export default function RapportEncaissement() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ month });
+      const params = new URLSearchParams({ from: range.from, to: range.to });
       if (category) params.set("category", category);
       if (search) params.set("search", search);
       const res = await fetch(`/api/encaissements?${params}`);
@@ -95,7 +85,7 @@ export default function RapportEncaissement() {
     } finally {
       setLoading(false);
     }
-  }, [month, category, search, toast]);
+  }, [range.from, range.to, category, search, toast]);
 
   useEffect(() => {
     const timeout = setTimeout(fetchData, 300);
@@ -176,12 +166,18 @@ export default function RapportEncaissement() {
         </div>
         {data.length > 0 && (
           <button
-            onClick={() => exportCSV(data)}
+            onClick={() => exportCSV(periodFileSuffix(period), data)}
             className="flex items-center gap-2 rounded-lg border border-cream-dark bg-white px-4 py-2 text-sm font-medium text-brown-dark transition-colors hover:bg-cream-dark"
           >
             <span>&#8681;</span> Exporter CSV
           </button>
         )}
+      </div>
+
+      {/* Period */}
+      <div className="flex flex-col gap-2 rounded-xl border border-cream-dark bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm font-semibold text-gold">{periodLabel(period)}</p>
+        <PeriodSelector value={period} onChange={setPeriod} />
       </div>
 
       {/* Filter Bar */}
@@ -193,17 +189,6 @@ export default function RapportEncaissement() {
           placeholder="Rechercher..."
           className="flex-1 rounded-lg border border-cream-dark bg-white px-3 py-2.5 text-sm text-brown-dark outline-none focus:border-gold focus:ring-1 focus:ring-gold"
         />
-        <select
-          value={month}
-          onChange={(e) => setMonth(e.target.value)}
-          className="rounded-lg border border-cream-dark bg-white px-3 py-2.5 text-sm text-brown-dark outline-none focus:border-gold focus:ring-1 focus:ring-gold"
-        >
-          {monthOptions.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
         <select
           value={category}
           onChange={(e) => setCategory(e.target.value)}

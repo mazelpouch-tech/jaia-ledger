@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { encaissements, categories, rooms } from "@/db/schema";
 import { eq, and, or, ilike, sql, desc } from "drizzle-orm";
 import { logAudit } from "@/lib/audit";
+import { rangeFromParams, inRange } from "@/lib/periodServer";
 
 export async function GET(request: NextRequest) {
   try {
@@ -11,15 +12,15 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
-    const month = searchParams.get("month");
+    const range = rangeFromParams(searchParams);
     const category = searchParams.get("category");
     const search = searchParams.get("search");
     const limit = searchParams.get("limit");
 
     const conditions = [];
 
-    if (month) {
-      conditions.push(sql`to_char(${encaissements.date}, 'YYYY-MM') = ${month}`);
+    if (range) {
+      conditions.push(inRange(encaissements.date, range));
     }
 
     if (category) {
