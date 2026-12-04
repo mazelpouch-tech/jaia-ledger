@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { formatMAD, getMonthKey } from "@/lib/format";
+import { formatMAD } from "@/lib/format";
+import PeriodSelector from "@/components/PeriodSelector";
+import { defaultPeriod, periodToRange, periodLabel, previousLabel, type Period } from "@/lib/period";
 
 interface CategoryBreakdown {
   name: string;
@@ -22,6 +24,7 @@ interface StatsData {
 interface DailyEntry {
   day: string;
   dayLabel: number;
+  label?: string;
   enc: number;
   dec: number;
   runningBalance: number;
@@ -33,6 +36,7 @@ interface MethodBreakdown {
 }
 
 interface DailyData {
+  granularity?: "day" | "month";
   daily: DailyEntry[];
   encByMethod: MethodBreakdown[];
   decByMethod: MethodBreakdown[];
@@ -44,18 +48,6 @@ interface MonthlyEntry {
   totalEnc: number;
   totalDec: number;
   solde: number;
-}
-
-function buildMonthOptions(): { label: string; value: string }[] {
-  const options: { label: string; value: string }[] = [];
-  const now = new Date();
-  for (let i = 0; i <= 12; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const value = getMonthKey(d);
-    const label = d.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
-    options.push({ label: label.charAt(0).toUpperCase() + label.slice(1), value });
-  }
-  return options;
 }
 
 function formatVariation(current: number, previous: number): { text: string; positive: boolean | null } {
@@ -119,7 +111,10 @@ function DonutChart({ data, total }: { data: MethodBreakdown[]; total: number })
   );
 }
 
-function DailyChart({ data }: { data: DailyEntry[] }) {
+function DailyChart({ data, granularity = "day" }: { data: DailyEntry[]; granularity?: "day" | "month" }) {
+  const byMonth = granularity === "month";
+  const labelOf = (d: DailyEntry) => d.label ?? String(d.dayLabel);
+  const labelEvery = Math.max(1, Math.ceil(data.length / 8));
   if (data.length === 0) {
     return <p className="py-8 text-center text-xs text-brown">Aucune donn&eacute;e journali&egrave;re</p>;
   }
@@ -134,26 +129,28 @@ function DailyChart({ data }: { data: DailyEntry[] }) {
       {/* Revenue vs Expense bars */}
       <div>
         <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-brown">
-          Recettes vs D&eacute;penses par jour
+          Recettes vs D&eacute;penses par {byMonth ? "mois" : "jour"}
         </p>
         <div className="flex items-end gap-0.5" style={{ height: "120px" }}>
-          {data.map((d) => (
+          {data.map((d, i) => (
             <div key={d.day} className="group relative flex flex-1 flex-col items-center justify-end gap-0.5" style={{ height: "100%" }}>
               {/* Revenue bar */}
               <div
                 className="w-full rounded-t-sm bg-green transition-all hover:bg-green/80"
                 style={{ height: `${Math.max((d.enc / maxVal) * 100, 1)}%`, minHeight: d.enc > 0 ? "2px" : "0" }}
-                title={`${d.dayLabel}: +${formatMAD(d.enc)}`}
+                title={`${labelOf(d)}: +${formatMAD(d.enc)}`}
               />
               {/* Expense bar */}
               <div
                 className="w-full rounded-b-sm bg-red transition-all hover:bg-red/80"
                 style={{ height: `${Math.max((d.dec / maxVal) * 100, 1)}%`, minHeight: d.dec > 0 ? "2px" : "0" }}
-                title={`${d.dayLabel}: -${formatMAD(d.dec)}`}
+                title={`${labelOf(d)}: -${formatMAD(d.dec)}`}
               />
-              {/* Day label (show every few days) */}
-              {(d.dayLabel === 1 || d.dayLabel % 5 === 0 || d.dayLabel === data[data.length - 1].dayLabel) && (
-                <span className="absolute -bottom-4 text-[8px] text-brown">{d.dayLabel}</span>
+              {/* Axis label (show a handful, always the last one) */}
+              {(i % labelEvery === 0 || i === data.length - 1) && (
+                <span className="absolute -bottom-4 whitespace-nowrap text-[8px] text-brown">
+                  {byMonth ? labelOf(d) : d.dayLabel}
+                </span>
               )}
             </div>
           ))}
@@ -215,7 +212,7 @@ function DailyChart({ data }: { data: DailyEntry[] }) {
             const y = 80 - ((d.runningBalance - minBalance) / balanceRange) * 76 - 2;
             return (
               <circle key={d.day} cx={x} cy={y} r="2.5" fill="#c4973b">
-                <title>{`Jour ${d.dayLabel}: ${formatMAD(d.runningBalance)}`}</title>
+                <title>{`${labelOf(d)}: ${formatMAD(d.runningBalance)}`}</title>
               </circle>
             );
           })}
@@ -271,8 +268,9 @@ function TrendSparkline({ data }: { data: MonthlyEntry[] }) {
 }
 
 export default function Balance() {
-  const monthOptions = useMemo(() => buildMonthOptions(), []);
-  const [month, setMonth] = useState(getMonthKey());
+  const [period, setPeriod] = useState<Period>(() => defaultPeriod());
+  const range = useMemo(() => periodToRange(period), [period]);
+  const vsLabel = previousLabel(period);
   const [stats, setStats] = useState<StatsData | null>(null);
   const [dailyData, setDailyData] = useState<DailyData | null>(null);
   const [monthlyData, setMonthlyData] = useState<MonthlyEntry[]>([]);
@@ -283,8 +281,8 @@ export default function Balance() {
       setLoading(true);
       try {
         const [statsRes, dailyRes, monthlyRes] = await Promise.all([
-          fetch(`/api/stats?month=${month}`),
-          fetch(`/api/stats/daily?month=${month}`),
+          fetch(`/api/stats?from=${range.from}&to=${range.to}`),
+          fetch(`/api/stats/daily?from=${range.from}&to=${range.to}`),
           fetch("/api/stats/monthly"),
         ]);
 
@@ -301,7 +299,7 @@ export default function Balance() {
       }
     }
     fetchData();
-  }, [month]);
+  }, [range.from, range.to]);
 
   const totalEnc = stats?.totalEncaissements ?? 0;
   const totalDec = stats?.totalDecaissements ?? 0;
@@ -343,18 +341,9 @@ export default function Balance() {
           <p className="mt-1 text-sm text-brown">
             Synth&egrave;se encaissements vs d&eacute;caissements
           </p>
+          <p className="mt-1 text-xs font-semibold text-gold">{periodLabel(period)}</p>
         </div>
-        <select
-          value={month}
-          onChange={(e) => setMonth(e.target.value)}
-          className="rounded-lg border border-cream-dark bg-white px-3 py-2.5 text-sm text-brown-dark outline-none focus:border-gold focus:ring-1 focus:ring-gold sm:w-auto"
-        >
-          {monthOptions.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+        <PeriodSelector value={period} onChange={setPeriod} />
       </div>
 
       {loading ? (
@@ -402,7 +391,7 @@ export default function Balance() {
                 </p>
                 {encVariation.positive !== null && (
                   <p className={`mt-1 text-xs font-semibold ${encVariation.positive ? "text-green" : "text-red"}`}>
-                    {encVariation.positive ? "\u25B2" : "\u25BC"} {encVariation.text} vs mois pr&eacute;c.
+                    {encVariation.positive ? "\u25B2" : "\u25BC"} {encVariation.text} {vsLabel}
                   </p>
                 )}
               </div>
@@ -438,7 +427,7 @@ export default function Balance() {
                 </p>
                 {decVariation.positive !== null && (
                   <p className={`mt-1 text-xs font-semibold ${decVariation.positive ? "text-red" : "text-green"}`}>
-                    {decVariation.positive ? "\u25B2" : "\u25BC"} {decVariation.text} vs mois pr&eacute;c.
+                    {decVariation.positive ? "\u25B2" : "\u25BC"} {decVariation.text} {vsLabel}
                   </p>
                 )}
               </div>
@@ -448,7 +437,7 @@ export default function Balance() {
           {/* Daily Chart */}
           {dailyData && dailyData.daily.length > 0 && (
             <div className="rounded-xl border border-cream-dark bg-white p-5">
-              <DailyChart data={dailyData.daily} />
+              <DailyChart data={dailyData.daily} granularity={dailyData.granularity} />
             </div>
           )}
 

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { encaissements, decaissements, categories, rooms } from "@/db/schema";
 import { eq, sql, count } from "drizzle-orm";
+import { rangeFromParamsOrCurrentMonth, inRange } from "@/lib/periodServer";
+import { previousRange, rangeDays } from "@/lib/period";
 
 export async function GET(request: NextRequest) {
   try {
@@ -24,13 +26,10 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
-    const month = searchParams.get("month") || new Date().toISOString().slice(0, 7);
-
-    // Parse month to get previous month and days in month
-    const [year, monthNum] = month.split("-").map(Number);
-    const daysInMonth = new Date(year, monthNum, 0).getDate();
-    const prevDate = new Date(year, monthNum - 2, 1);
-    const prevMonth = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, "0")}`;
+    // Accepts ?from=YYYY-MM-DD&to=YYYY-MM-DD or legacy ?month=YYYY-MM
+    const range = rangeFromParamsOrCurrentMonth(searchParams);
+    const prev = previousRange(range);
+    const daysInMonth = rangeDays(range); // number of days in the selected period
 
     // Current month totals
     const [encTotal] = await db
@@ -39,7 +38,7 @@ export async function GET(request: NextRequest) {
         count: sql<number>`count(*)`,
       })
       .from(encaissements)
-      .where(sql`to_char(${encaissements.date}, 'YYYY-MM') = ${month}`);
+      .where(inRange(encaissements.date, range));
 
     const [decTotal] = await db
       .select({
@@ -47,7 +46,7 @@ export async function GET(request: NextRequest) {
         count: sql<number>`count(*)`,
       })
       .from(decaissements)
-      .where(sql`to_char(${decaissements.date}, 'YYYY-MM') = ${month}`);
+      .where(inRange(decaissements.date, range));
 
     // Previous month totals
     const [prevEnc] = await db
@@ -55,14 +54,14 @@ export async function GET(request: NextRequest) {
         total: sql<string>`coalesce(sum(${encaissements.amount}), '0')`,
       })
       .from(encaissements)
-      .where(sql`to_char(${encaissements.date}, 'YYYY-MM') = ${prevMonth}`);
+      .where(inRange(encaissements.date, prev));
 
     const [prevDec] = await db
       .select({
         total: sql<string>`coalesce(sum(${decaissements.amount}), '0')`,
       })
       .from(decaissements)
-      .where(sql`to_char(${decaissements.date}, 'YYYY-MM') = ${prevMonth}`);
+      .where(inRange(decaissements.date, prev));
 
     // Encaissements by category
     const encByCategory = await db
@@ -72,7 +71,7 @@ export async function GET(request: NextRequest) {
       })
       .from(encaissements)
       .leftJoin(categories, eq(encaissements.categoryId, categories.id))
-      .where(sql`to_char(${encaissements.date}, 'YYYY-MM') = ${month}`)
+      .where(inRange(encaissements.date, range))
       .groupBy(categories.name);
 
     // Decaissements by category
@@ -83,7 +82,7 @@ export async function GET(request: NextRequest) {
       })
       .from(decaissements)
       .leftJoin(categories, eq(decaissements.categoryId, categories.id))
-      .where(sql`to_char(${decaissements.date}, 'YYYY-MM') = ${month}`)
+      .where(inRange(decaissements.date, range))
       .groupBy(categories.name);
 
     // Encaissements by room
@@ -94,7 +93,7 @@ export async function GET(request: NextRequest) {
       })
       .from(encaissements)
       .leftJoin(rooms, eq(encaissements.roomId, rooms.id))
-      .where(sql`to_char(${encaissements.date}, 'YYYY-MM') = ${month}`)
+      .where(inRange(encaissements.date, range))
       .groupBy(rooms.name);
 
     // Count active rooms dynamically
@@ -114,6 +113,8 @@ export async function GET(request: NextRequest) {
       countDecaissements: Number(decTotal.count),
       prevMonthEncaissements: parseFloat(prevEnc.total),
       prevMonthDecaissements: parseFloat(prevDec.total),
+      range,
+      prevRange: prev,
       encByCategory: encByCategory.map((r) => ({ name: r.name, total: parseFloat(r.total) })),
       decByCategory: decByCategory.map((r) => ({ name: r.name, total: parseFloat(r.total) })),
       encByRoom: encByRoom.map((r) => ({ name: r.name, total: parseFloat(r.total) })),
